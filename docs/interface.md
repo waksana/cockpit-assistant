@@ -14,12 +14,26 @@ entry. Header controls use exact Lucide 1.46.0 nodes through host React, public
 `ck-icon-button` targets and `ck-icon ck-icon-lg` sizing. The package includes the
 upstream Lucide license.
 
+The host owns the module page's viewport bounds and opaque surface; Assistant
+keeps the shared conversation header outside its transcript scroller. Viewport
+coverage (including PWA layout) must be fixed in the host container, not with a
+second fixed wrapper, transparent-header workaround or module-owned safe-area
+padding. The compact header and unified readiness control are one presentation:
+status changes and opening details must not move the header or hide the Composer.
+Synthetic browser coverage checks header geometry across viewport resizing,
+scrolling and status changes; it does not prove real-device PWA behavior.
+
 Each opening freshly checks the **coordinator** session. Memory is not required
 or run in this version. Status distinguishes
-checking, unbound, unloaded, invalid, unknown and ready. Each role has a separate
-icon control with an accessible name and tooltip; keyboard or touch activation
-opens compact status details and passive refresh. The independent connection icon
-reports only SSE state, never role readiness. Normal status sentences do not
+checking, unbound, unloaded, invalid, unknown and ready. One header status control
+shows a check only when coordinator readiness permits sending, the fresh check
+and initial history load have finished without errors, and SSE is connected.
+Otherwise it shows a spinner (static when reduced motion is requested), meaning
+not ready, not necessarily an operation in progress. Draft content and pending
+submissions do not determine this infrastructure status or change send rules.
+Its accessible name and tooltip identify readiness; keyboard or touch activation
+opens both coordinator and connection details, passive refresh and reconnection.
+Escape closes the details and returns focus to the same control. Normal status sentences do not
 occupy the reading area. History and draft editing remain available while
 sending is disabled.
 
@@ -112,7 +126,7 @@ The module requires `conversationPresentationVersion === 1` from its genuinely
 published SDK, with no private imports or local SDK shim.
 
 Remaining differences are business-owned content: the Assistant title, minimal
-role/connection controls and their details, truthful errors/unknown-send notices,
+readiness control and its details, truthful errors/unknown-send notices,
 and the plain topic title on assistant replies. History retrieval, new-content
 classification, routing and owner drafts remain Assistant's responsibility.
 Native session execution controls are absent. Ordinary business-question answers

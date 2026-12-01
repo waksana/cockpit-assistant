@@ -1,7 +1,6 @@
 import type { ModuleFrontendContext } from '@waksana/cockpit-module-sdk/frontend';
 import type { ComponentType } from 'react';
 import type { AssistantActions, Snapshot } from './contracts.ts';
-import type { Role } from '../src/types.ts';
 import type { TimelineItem } from '../src/ui-types.ts';
 import { createIcon } from './icons.ts';
 import { conversationItems } from './timeline.ts';
@@ -14,7 +13,6 @@ const statusNames = {
   cancelled: '已取消', answered: '已回答', stale: '已过期', checking: '检查中',
 };
 const stateName = (state: string) => statusNames[state as keyof typeof statusNames] ?? state;
-type StatusTarget = 'coordinator' | 'connection';
 const itemKey = (item: TimelineItem) => `message:${item.id}`;
 
 export function createPage(context: ModuleFrontendContext, store: AssistantActions, goHome: () => void): ComponentType {
@@ -88,8 +86,8 @@ export function createPage(context: ModuleFrontendContext, store: AssistantActio
     const { viewport, content, changed, follow } = scroll;
     const previous = useRef<readonly TimelineItem[] | null>(null);
     const lastSubmission = useRef(snapshot.draft.submissionId);
-    const [statusOpen, setStatusOpen] = useState<StatusTarget | null>(null);
-    const statusControls = useRef<Partial<Record<StatusTarget, HTMLButtonElement | null>>>({});
+    const [statusOpen, setStatusOpen] = useState(false);
+    const statusControl = useRef<HTMLButtonElement>(null);
     const id = useId();
     useLayoutEffect(() => {
       if (!viewport || !content) return;
@@ -114,46 +112,36 @@ export function createPage(context: ModuleFrontendContext, store: AssistantActio
       && !snapshot.readinessError && !unresolvedSend && snapshot.draft.hasContent
       && snapshot.draft.submittable && !snapshot.draft.blocks.length;
     const send = () => { if (canSend) void store.send(); };
-    const roleState = (role: Role) => snapshot.checking ? 'checking' : snapshot.readinessError ? 'error'
-      : snapshot.readiness?.roles.find(entry => entry.role === role)?.status ?? 'unknown';
-    const statusIcon = (status: string) => status === 'ready' || status === 'connected' ? 'circle-check'
-      : status === 'checking' || status === 'connecting' || status === 'pending' ? 'loader'
-        : status === 'unbound' ? 'circle-minus' : status === 'unloaded' ? 'circle-pause'
-          : status === 'invalid' || status === 'error' ? 'circle-alert' : 'circle-help';
-    const statusButton = (target: StatusTarget, label: string, status: string) =>
-      h(Button, { key: target, type: 'button',
-        appearance: target === 'connection' ? 'icon' : 'button',
-        className: target === 'connection' ? undefined : 'ca-role-control', title: label,
-        ref: (element: HTMLButtonElement | null) => { statusControls.current[target] = element; },
-        'aria-label': label, 'aria-expanded': statusOpen === target, 'aria-controls': `${id}-status`,
-        ...{ 'data-status': status }, onClick: () => setStatusOpen(current => current === target ? null : target) },
-      icon(target === 'connection' ? snapshot.stream === 'connected' ? 'wifi'
-        : snapshot.stream === 'connecting' ? 'loader' : 'wifi-off'
-        : statusIcon(status)),
-      target === 'coordinator' ? h('span', null, target) : null);
-    const selectedRole = statusOpen === 'coordinator' ? statusOpen : null;
-    const selectedReadiness = snapshot.readiness?.roles.find(entry => entry.role === selectedRole);
+    const coordinator = snapshot.readiness?.roles.find(entry => entry.role === 'coordinator');
+    const roleState = snapshot.checking ? 'checking' : snapshot.readinessError ? 'error'
+      : coordinator?.status ?? 'unknown';
+    const ready = !!snapshot.readiness?.canSend && rolesReady && !snapshot.checking
+      && !snapshot.readinessError && !snapshot.loading && !snapshot.error && snapshot.stream === 'connected';
+    const statusLabel = ready ? '助手已就绪，点击查看详情' : '助手未就绪，点击查看详情';
+    const statusKeyDown = (event: { key: string }) => {
+      if (event.key === 'Escape') { statusControl.current?.focus(); setStatusOpen(false); }
+    };
     const connectionLabel = snapshot.stream === 'connected' ? '实时连接：已连接'
       : snapshot.stream === 'connecting' ? '实时连接：正在连接' : '实时连接：已断开';
-    const localStatus = () => {
-      if (selectedRole) return h(Fragment, null,
-        h('strong', null, selectedRole, ' · ', stateName(roleState(selectedRole))),
-        selectedReadiness?.sessionId ? h('p', { className: 'ca-wrap' }, '会话：', selectedReadiness.sessionId) : null,
-        selectedReadiness?.detail ? h('p', { className: 'ca-wrap' }, selectedReadiness.detail) : null,
-        roleState(selectedRole) === 'unbound' ? h('p', null,
-          '在 Cockpit 创建会话或添加角色时选择 ', selectedRole, '；保存后会自动登记，登记不代表就绪。') : null,
+    const localStatus = () => h(Fragment, null,
+      h('div', null,
+        h('strong', null, 'coordinator · ', stateName(roleState)),
+        coordinator?.sessionId ? h('p', { className: 'ca-wrap' }, '会话：', coordinator.sessionId) : null,
+        coordinator?.detail ? h('p', { className: 'ca-wrap' }, coordinator.detail) : null,
+        roleState === 'unbound' ? h('p', null,
+          '在 Cockpit 创建会话或添加角色时选择 coordinator；保存后会自动登记，登记不代表就绪。') : null,
+        roleState === 'ready' && !snapshot.readiness?.canSend ? h('p', null, '助手暂不可发送，请刷新就绪状态。') : null,
         snapshot.readinessError ? h('p', { role: 'alert', className: 'ck-danger ca-wrap' }, snapshot.readinessError) : null,
         button(snapshot.checking ? '正在检查…' : '刷新就绪状态', () => { void store.refresh(); }, snapshot.checking),
         ...snapshot.setup.filter(operation => operation.state !== 'accepted').map(operation =>
           h('p', { key: operation.requestId,
             role: operation.state === 'pending' ? 'status' : 'alert' },
-          operation.state === 'pending' ? '正在准备角色会话…' : '角色会话尚未就绪，请刷新就绪状态。')));
-      if (statusOpen === 'connection') return h(Fragment, null,
+          operation.state === 'pending' ? '正在准备角色会话…' : '角色会话尚未就绪，请刷新就绪状态。'))),
+      h('div', null,
         h('strong', null, connectionLabel),
+        snapshot.loading ? h('p', null, '正在加载对话…') : null,
         snapshot.error ? h('p', { role: 'alert', className: 'ck-danger ca-wrap' }, snapshot.error) : null,
-        button('重新连接', () => store.reconnect(), snapshot.loading || snapshot.stream === 'connecting'));
-      return null;
-    };
+        button('重新连接', () => store.reconnect(), snapshot.loading || snapshot.stream === 'connecting')));
     return h('section', { className: 'ca-page', 'aria-labelledby': `${id}-title` },
       h(Frame, { header: h(Fragment, null, h(Header, { className: 'ca-header',
         leading: h('a', { className: 'ck-icon-button', title: '返回 Cockpit', href: '/',
@@ -164,18 +152,17 @@ export function createPage(context: ModuleFrontendContext, store: AssistantActio
             }
           } }, icon('arrow-left')),
         title: h('h1', { id: `${id}-title`, className: 'ck-heading' }, '助手'),
-        actions: h('div', { className: 'ca-status-controls' },
-        statusButton('coordinator', `coordinator：${stateName(roleState('coordinator'))}`, roleState('coordinator')),
-        statusButton('connection', connectionLabel, snapshot.stream)) }),
+        actions: h(Button, { type: 'button', appearance: 'icon', ref: statusControl,
+          title: statusLabel, 'aria-label': statusLabel, 'aria-expanded': statusOpen,
+          'aria-controls': `${id}-status`, ...{ 'data-status': ready ? 'ready' : 'not-ready' },
+          onClick: () => setStatusOpen(open => !open), onKeyDown: statusKeyDown }, icon(ready ? 'circle-check' : 'loader')) }),
       statusOpen ? h('section', { id: `${id}-status`, className: 'ca-status-detail', 'aria-label': '状态详情',
-        onKeyDown: (event: { key: string }) => {
-          if (event.key === 'Escape') { statusControls.current[statusOpen]?.focus(); setStatusOpen(null); }
-        } },
+        onKeyDown: statusKeyDown },
         localStatus()) : null),
         notices: h(Fragment, null,
           snapshot.draft.unconfirmed ? h('p', { role: 'status', className: 'ck-status-text' },
             '暂时无法确认发送状态，草稿已保留。连接恢复后会自动确认，不会重复发送。') : null,
-          snapshot.error && statusOpen !== 'connection'
+          snapshot.error && !statusOpen
             ? h('p', { role: 'alert', className: 'ck-danger ca-wrap' }, snapshot.error) : null),
         composer: h(Composer, { draft: store.draft, operation: 'prompt', disabled: !snapshot.draft.editable,
           busy: snapshot.draft.pending, placeholder: '输入消息…', submitLabel: '发送',

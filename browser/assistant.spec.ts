@@ -72,15 +72,12 @@ test('real host global menu opens on an empty homepage; complete conversation an
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeInViewport();
   await page.screenshot({ path: info.outputPath('synthetic-assistant.png') });
   const back = page.getByRole('link', { name: '返回 Cockpit', exact: true });
-  const coordinator = page.getByRole('button', { name: 'coordinator：已就绪', exact: true });
-  const connection = page.getByRole('button', { name: '实时连接：已连接', exact: true });
-  await expect(page.locator('.ca-header button')).toHaveCount(2);
+  const status = page.getByRole('button', { name: '助手已就绪，点击查看详情', exact: true });
+  await expect(page.locator('.ca-header button')).toHaveCount(1);
   await expect(page.getByRole('button', { name: /^memory：/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(0);
-  for (const [control, title] of [[back, '返回 Cockpit'], [coordinator, 'coordinator：已就绪'],
-    [connection, '实时连接：已连接']] as const) {
-    await expect(control).toHaveClass(title.startsWith('coordinator')
-      ? /ck-button/ : 'ck-icon-button');
+  for (const [control, title] of [[back, '返回 Cockpit'], [status, '助手已就绪，点击查看详情']] as const) {
+    await expect(control).toHaveClass('ck-icon-button');
     await expect(control).toHaveAttribute('title', title);
     await expect(control.locator('svg')).toHaveClass(/ck-icon/);
     await expect(control.locator('svg')).toHaveAttribute('aria-hidden', 'true');
@@ -89,19 +86,20 @@ test('real host global menu opens on an empty homepage; complete conversation an
     expect(rect!.width).toBeGreaterThanOrEqual(info.project.name.startsWith('mobile') ? 44 : 40);
     expect(rect!.height).toBeGreaterThanOrEqual(info.project.name.startsWith('mobile') ? 44 : 40);
   }
-  expect((await back.boundingBox())!.x).toBeLessThan((await coordinator.boundingBox())!.x);
+  expect((await back.boundingBox())!.x).toBeLessThan((await status.boundingBox())!.x);
   await expect(back.locator('path').first()).toHaveAttribute('d', 'm12 19-7-7 7-7');
-  await expect(coordinator).toHaveText('coordinator');
-  await expect(connection).toHaveText('');
-  await coordinator.click();
+  await expect(status).toHaveText('');
+  await expect(status.locator('path')).toHaveAttribute('d', 'm16 9-5.5 5.5L8 12');
+  await status.click();
   const setup = page.getByRole('region', { name: '状态详情', exact: true });
   await expect(setup).toBeInViewport({ ratio: 1 });
   await expect(setup).toContainText('synthetic-coordinator');
+  await expect(setup).toContainText('实时连接：已连接');
   await expect(setup).not.toContainText('synthetic-memory');
   await setup.getByRole('button', { name: '刷新就绪状态' }).focus();
   await page.keyboard.press('Escape');
   await expect(setup).toHaveCount(0);
-  await expect(coordinator).toBeFocused();
+  await expect(status).toBeFocused();
   expect(fixture.posts).toEqual([]);
   assertClean(fixture);
 });
@@ -132,7 +130,7 @@ test('not-ready users can edit and preserve drafts but cannot send, then refresh
   await expect(draft).toHaveValue(savedText);
   expect(fixture.requests.filter(request => request.path === '/readiness')).toHaveLength(2);
   fixture.setReadiness(readiness());
-  await detail(page, /^coordinator：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   await page.getByRole('button', { name: '刷新就绪状态' }).click();
   await expect(send).toBeEnabled();
   await send.click();
@@ -160,9 +158,9 @@ test('compact status detail remains visible while delayed history arrives', asyn
   await page.getByRole('menuitem', { name: '助手', exact: true }).click();
   const history = page.getByRole('region', { name: '对话记录', exact: true });
   await expect(history).toHaveAttribute('aria-busy', 'true');
-  await detail(page, /^实时连接：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   await expect(page.getByRole('button', { name: '重新连接', exact: true })).toBeDisabled();
-  await detail(page, /^coordinator：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   const heading = page.getByRole('region', { name: '状态详情', exact: true });
   await expect(heading).toBeInViewport({ ratio: 1 });
   release?.();
@@ -289,12 +287,12 @@ test('role registration belongs to Cockpit; no manual UUID, create, bind or rece
   const fixture = await installFixture(page, { ready: false, items: [], hasOlder: false });
   await page.goto('/');
   await openAssistant(page);
-  await detail(page, /^coordinator：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   const setup = page.getByRole('region', { name: '状态详情', exact: true });
   await expect(setup).toContainText('在 Cockpit 创建会话或添加角色时选择 coordinator');
   await expect(setup.locator('input,select,form')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^(创建会话|绑定|接入接待者|检查会话)/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'coordinator：未绑定' })).toHaveText('coordinator');
+  await expect(page.getByRole('button', { name: '助手未就绪，点击查看详情' })).toHaveText('');
   await expect(page.getByRole('button', { name: /^memory：/ })).toHaveCount(0);
   await expect(page.getByText(/编排者|记忆者|Assistant coordinator|Assistant memory/)).toHaveCount(0);
   expect(fixture.posts).toEqual([]);
@@ -359,11 +357,11 @@ test('opening loads the bound coordinator and preserves its pending receipt with
   ] } });
   expect(fixture.posts[0]!.body.requestId).toMatch(uuid);
   const receipt = page.getByText('正在准备角色会话…', { exact: true });
-  await detail(page, /^coordinator：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   await expect(receipt).toBeVisible();
   await page.getByRole('link', { name: '返回 Cockpit', exact: true }).click();
   await openAssistant(page);
-  await detail(page, /^coordinator：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   await expect(receipt).toBeVisible();
   const draft = page.getByRole('textbox', { name: '消息输入', exact: true });
   await draft.fill('加载完成不得改变此草稿');
@@ -373,7 +371,7 @@ test('opening loads the bound coordinator and preserves its pending receipt with
   fixture.setReadiness(unloaded);
   release();
   await expect(receipt).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'coordinator：已就绪' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '助手已就绪，点击查看详情' })).toBeVisible();
   await expect(draft).toHaveValue('加载完成不得改变此草稿');
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
   expect(fixture.posts).toHaveLength(1);
@@ -477,14 +475,15 @@ test('unknown internal activation stays inspectable across reopen with no new-ID
   await page.goto('/');
   await openAssistant(page);
   const receipt = page.getByText('角色会话尚未就绪，请刷新就绪状态。', { exact: true });
-  await detail(page, /^coordinator：/);
+  await detail(page, /^助手.*就绪，点击查看详情$/);
   await expect(receipt).toBeVisible();
   await page.getByRole('link', { name: '返回 Cockpit', exact: true }).click();
   unloaded.roles[0]!.status = 'unknown';
   fixture.setReadiness(unloaded);
   await openAssistant(page);
-  await detail(page, /^coordinator：/);
-  await expect(page.getByRole('button', { name: 'coordinator：状态未知' })).toBeVisible();
+  await detail(page, /^助手.*就绪，点击查看详情$/);
+  await expect(page.getByRole('button', { name: '助手未就绪，点击查看详情' })).toBeVisible();
+  await expect(page.getByRole('region', { name: '状态详情' })).toContainText('coordinator · 状态未知');
   await page.getByRole('button', { name: '刷新就绪状态' }).click();
   await expect(receipt).toBeVisible();
   await expect(page.getByRole('button', { name: '检查操作状态' })).toHaveCount(0);

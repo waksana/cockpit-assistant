@@ -47,7 +47,7 @@ test('production App routes own direct URL, reload, history, home return and mod
   clean(fixture);
 });
 
-test('role names and status icons are independent; checking and every nonready role remain inspectable', async ({ page }) => {
+test('one readiness control combines role and connection state with inspectable recovery', async ({ page }) => {
   let releaseReadiness: (() => void) | undefined;
   let gate: Promise<void> | undefined;
   let failed = false;
@@ -67,6 +67,10 @@ test('role names and status icons are independent; checking and every nonready r
     },
   });
   await page.goto('/'); await enter(page);
+  const control = page.getByRole('button', { name: /^助手.*就绪，点击查看详情$/ });
+  const details = page.getByRole('region', { name: '状态详情' });
+  await expect(control).toHaveAttribute('data-status', 'ready');
+  await expect(page.locator('.ca-header button')).toHaveCount(1);
   await page.getByRole('textbox').fill('发送门禁测试');
   for (const [status, label] of [
     ['unbound', '未绑定'], ['unloaded', '未加载'], ['invalid', '不可用'],
@@ -76,61 +80,84 @@ test('role names and status icons are independent; checking and every nonready r
     value.roles[0]!.status = status;
     value.canSend = status === 'ready';
     fixture.setReadiness(value);
-    const control = page.getByRole('button', { name: /^coordinator：/ });
     if (await control.getAttribute('aria-expanded') !== 'true') await control.click();
     await page.getByRole('button', { name: '刷新就绪状态', exact: true }).click();
-    await expect(control).toHaveAttribute('aria-label', `coordinator：${label}`);
-    await expect(control).toHaveText('coordinator');
-    await expect(control).toHaveAttribute('title', `coordinator：${label}`);
+    const ready = status === 'ready';
+    await expect(control).toHaveAttribute('data-status', ready ? 'ready' : 'not-ready');
+    await expect(control).toHaveText('');
+    await expect(control).toHaveAttribute('title', `助手${ready ? '已' : '未'}就绪，点击查看详情`);
+    await expect(details).toContainText(`coordinator · ${label}`);
+    await expect(control.locator('path').first()).toHaveAttribute('d', ready ? 'm16 9-5.5 5.5L8 12' : 'M12 2v4');
+    await expect(control.locator('svg')).toHaveCSS('animation-name', ready ? 'none' : 'ca-status-spin');
     await expect(page.getByRole('button', { name: /^memory：/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '实时连接：已连接' })).toBeVisible();
+    await expect(details).toContainText('实时连接：已连接');
     if (status === 'ready') await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
     else await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
   }
+  const blocked = readiness();
+  blocked.canSend = false;
+  fixture.setReadiness(blocked);
+  await page.getByRole('button', { name: '刷新就绪状态', exact: true }).click();
+  await expect(control).toHaveAttribute('data-status', 'not-ready');
+  await expect(details).toContainText('助手暂不可发送');
+  fixture.setReadiness(readiness());
   gate = new Promise<void>(resolve => { releaseReadiness = resolve; });
   await page.getByRole('button', { name: '刷新就绪状态', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'coordinator：检查中' })).toBeVisible();
+  await expect(control).toHaveAttribute('data-status', 'not-ready');
+  await expect(details).toContainText('coordinator · 检查中');
   await expect(page.getByRole('button', { name: /^memory：/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '实时连接：已连接' })).toBeVisible();
+  await expect(details).toContainText('实时连接：已连接');
   failed = true;
   releaseReadiness!();
   gate = undefined;
-  await expect(page.getByRole('button', { name: 'coordinator：失败' })).toBeVisible();
+  await expect(control).toHaveAttribute('data-status', 'not-ready');
+  await expect(details).toContainText('coordinator · 失败');
   await expect(page.getByRole('region', { name: '状态详情' })).toContainText('Synthetic readiness failure');
   failed = false;
   await page.getByRole('button', { name: '刷新就绪状态', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'coordinator：已就绪' })).toBeVisible();
+  await expect(control).toHaveAttribute('data-status', 'ready');
   disconnected = true;
-  await page.getByRole('button', { name: '实时连接：已连接' }).click();
   await page.getByRole('button', { name: '重新连接', exact: true }).click();
-  await expect(page.getByRole('button', { name: '实时连接：已断开' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'coordinator：已就绪' })).toBeVisible();
+  await expect(control).toHaveAttribute('data-status', 'not-ready');
+  await expect(details).toContainText('实时连接：已断开');
+  await expect(details).toContainText('coordinator · 已就绪');
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await control.click();
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await control.click();
   await expect(page.getByRole('button', { name: /^memory：/ })).toHaveCount(0);
   disconnected = false;
   await page.getByRole('button', { name: '重新连接', exact: true }).click();
-  await expect(page.getByRole('button', { name: '实时连接：已连接' })).toBeVisible();
+  await expect(control).toHaveAttribute('data-status', 'ready');
+  await expect(details).toContainText('实时连接：已连接');
+  await expect(page.getByRole('textbox')).toHaveValue('发送门禁测试');
   expect(fixture.posts).toEqual([]);
   clean(fixture);
 });
 
-test('connecting SSE uses an accessible loader without changing role readiness', async ({ page }) => {
+test('connecting SSE keeps the unified status spinning until both sources are ready', async ({ page }) => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const fixture = await installFixture(page, { items: [], hasOlder: false,
     stream: async () => { await gate; return false; },
   });
   await page.goto('/'); await enter(page);
-  const connection = page.getByRole('button', { name: '实时连接：正在连接', exact: true });
+  const connection = page.getByRole('button', { name: /^助手.*就绪，点击查看详情$/ });
   await expect(connection).toHaveText('');
-  await expect(connection).toHaveAttribute('title', '实时连接：正在连接');
+  await expect(connection).toHaveAttribute('title', '助手未就绪，点击查看详情');
   await expect(connection.locator('svg')).toHaveAttribute('aria-hidden', 'true');
   await expect(connection.locator('path').first()).toHaveAttribute('d', 'M12 2v4');
-  await expect(page.getByRole('button', { name: 'coordinator：已就绪', exact: true })).toBeVisible();
+  await expect(connection.locator('svg')).toHaveCSS('animation-name', 'ca-status-spin');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(connection.locator('svg')).toHaveCSS('animation-name', 'none');
   await expect(page.getByRole('button', { name: /^memory：/ })).toHaveCount(0);
   await connection.click();
+  await expect(page.getByRole('region', { name: '状态详情' })).toContainText('coordinator · 已就绪');
+  await expect(page.getByRole('region', { name: '状态详情' })).toContainText('实时连接：正在连接');
   await expect(page.getByRole('button', { name: '重新连接', exact: true })).toBeDisabled();
   release();
-  await expect(page.getByRole('button', { name: '实时连接：已连接', exact: true })).toBeVisible();
+  await expect(connection).toHaveAttribute('title', '助手已就绪，点击查看详情');
+  await expect(connection.locator('path')).toHaveAttribute('d', 'm16 9-5.5 5.5L8 12');
   await expect(page.getByRole('button', { name: '重新连接', exact: true })).toBeEnabled();
   expect(fixture.posts).toEqual([]);
   clean(fixture);
@@ -170,6 +197,57 @@ test('public Composer styles and control geometry match the native Chat referenc
   clean(fixture);
 });
 
+test('shared solid header stays above the transcript while status changes and the viewport resizes', async ({ page }) => {
+  const fixture = await installFixture(page);
+  await page.goto('/'); await enter(page);
+  const header = page.locator('.ca-header');
+  const control = header.getByRole('button', { name: /^助手.*就绪，点击查看详情$/ });
+  const details = page.getByRole('region', { name: '状态详情' });
+  const transcript = page.getByRole('region', { name: '对话记录' });
+  await expect(header).toHaveClass(/pane-header/);
+  await expect(header).toHaveCSS('opacity', '1');
+  await expect(control).toHaveAttribute('data-status', 'ready');
+  await expect(header.getByRole('button')).toHaveCount(1);
+  await page.getByRole('textbox').fill('页头变化时保留的草稿');
+  for (const size of [{ width: 390, height: 844 }, { width: 390, height: 480 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(size);
+    const bounds = await header.boundingBox();
+    expect(bounds!.y).toBe(0);
+    expect(bounds!.width).toBe(size.width);
+    const color = await header.evaluate(element => ({
+      header: getComputedStyle(element).backgroundColor,
+      surface: getComputedStyle(element.closest('.module-page')!).backgroundColor,
+    }));
+    expect(color.header).toBe(color.surface);
+    expect(color.header).toMatch(/^rgb\(/);
+    await control.click();
+    await expect(details).toBeVisible();
+    await expect(details).toContainText('coordinator · 已就绪');
+    await expect(details).toContainText('实时连接：已连接');
+    await expect(header).toHaveJSProperty('offsetHeight', bounds!.height);
+    await control.focus();
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await transcript.focus();
+    await transcript.press('Home');
+    await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBe(0);
+    expect(await header.boundingBox()).toEqual(bounds);
+    await expect(page.getByRole('textbox')).toBeInViewport();
+    await expect(page.getByRole('textbox')).toHaveValue('页头变化时保留的草稿');
+  }
+  fixture.setReadiness(readiness(false));
+  await control.click();
+  await page.getByRole('button', { name: '刷新就绪状态' }).click();
+  await expect(control).toHaveAttribute('data-status', 'not-ready');
+  const pendingBounds = await header.boundingBox();
+  fixture.setReadiness(readiness());
+  await page.getByRole('button', { name: '刷新就绪状态' }).click();
+  await expect(control).toHaveAttribute('data-status', 'ready');
+  expect(await header.boundingBox()).toEqual(pendingBounds);
+  clean(fixture);
+});
+
 test('320px wrapping header and long status detail retain a visible Composer with touch and keyboard controls', async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 568 });
   const fixture = await installFixture(page, { items: [], hasOlder: false });
@@ -179,7 +257,7 @@ test('320px wrapping header and long status detail retain a visible Composer wit
   status.canSend = false;
   fixture.setReadiness(status);
   await page.goto('/'); await enter(page);
-  const control = page.getByRole('button', { name: 'coordinator：不可用', exact: true });
+  const control = page.getByRole('button', { name: '助手未就绪，点击查看详情', exact: true });
   if (info.project.name.startsWith('mobile')) await control.tap();
   else { await control.focus(); await page.keyboard.press('Enter'); }
   await expect(page.getByRole('region', { name: '状态详情' })).toBeVisible();
